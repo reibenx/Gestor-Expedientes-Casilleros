@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Gestión de Legajos</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator/qrcode.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .scanner-input:focus { outline: none; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.5); }
+        .table-responsive { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .casillero { transition: all 0.2s ease-in-out; position: relative; }
+        .casillero:hover { transform: scale(1.05); z-index: 10; }
+        .casillero-badge { position: absolute; top: -5px; right: -5px; background-color: rgba(0,0,0,0.7); color: white; border-radius: 50%; width: 20px; height: 20px; font-size: 12px; display: flex; align-items: center; justify-content: center; font-weight: bold; }
+        .sortable { cursor: pointer; user-select: none; }
+        .sortable:hover { background-color: rgba(255,255,255,0.05); }
+        .sort-asc::after { content: ' ▲'; font-size: 0.8em; }
+        .sort-desc::after { content: ' ▼'; font-size: 0.8em; }
+        #loading-overlay { transition: opacity 0.3s ease-in-out; }
+    </style>
+</head>
+<body class="bg-gray-900 text-white">
+
+    <div id="loading-overlay" class="fixed inset-0 bg-gray-900 z-50 flex flex-col items-center justify-center">
+        <svg class="animate-spin -ml-1 mr-3 h-10 w-10 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+        <p class="mt-4 text-lg">Conectando con la base de datos...</p>
+    </div>
+
+    <div id="login-screen" class="fixed inset-0 bg-gray-900 z-50 flex items-center justify-center hidden">
+        <div class="w-full max-w-md bg-gray-800 p-8 rounded-lg shadow-xl">
+            <h2 class="text-2xl font-bold text-center mb-2">Sistema de Gestión de Legajos</h2>
+            <p class="text-center text-gray-400 mb-6">Juzgado de Ejecución Penal</p>
+            <div class="mb-4"><label for="email" class="block text-sm font-medium mb-2">Email</label><input type="email" id="email" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3 focus:outline-none focus:border-blue-500"></div>
+            <div class="mb-6"><label for="password" class="block text-sm font-medium mb-2">Contraseña</label><input type="password" id="password" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3 focus:outline-none focus:border-blue-500"></div>
+            <button id="login-btn" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded-lg transition">Iniciar Sesión</button>
+            <p id="login-error" class="text-red-500 text-sm mt-4 text-center hidden">Email o contraseña incorrectos.</p>
+        </div>
+    </div>
+
+    <div id="app-content" class="min-h-screen flex-col hidden">
+        <header class="bg-gray-800 shadow-md p-4 flex justify-between items-center"><h1 class="text-xl font-bold">Gestión de Legajos</h1><div><span id="user-info" class="text-sm text-gray-400 mr-4"></span><button id="logout-btn" class="text-sm bg-red-600 hover:bg-red-500 px-3 py-1 rounded-lg transition">Cerrar Sesión</button></div></header>
+        <nav class="bg-gray-800 border-t border-b border-gray-700"><div class="container mx-auto flex"><button data-view="dashboard" class="view-tab bg-gray-700 px-4 py-3 text-sm font-medium border-b-2 border-blue-500">Dashboard</button><button data-view="casilleros" class="view-tab px-4 py-3 text-sm font-medium text-gray-400 border-b-2 border-transparent hover:bg-gray-700">Mapa de Casilleros</button><button data-view="gestion" class="view-tab px-4 py-3 text-sm font-medium text-gray-400 border-b-2 border-transparent hover:bg-gray-700">Gestión de Legajos</button><button data-view="instructores" class="view-tab px-4 py-3 text-sm font-medium text-gray-400 border-b-2 border-transparent hover:bg-gray-700">Instructores</button></div></nav>
+        <main class="flex-grow container mx-auto p-4 md:p-6">
+            <div id="view-dashboard">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                    <div id="card-total" class="bg-gray-800 rounded-lg p-5 cursor-pointer hover:bg-gray-700 transition"><h3 class="text-sm font-medium text-gray-400">Total de Legajos</h3><p id="total-legajos" class="text-3xl font-bold mt-1">0</p></div>
+                    <div id="card-casillero" class="bg-gray-800 rounded-lg p-5 cursor-pointer hover:bg-gray-700 transition"><h3 class="text-sm font-medium text-gray-400">En Casillero</h3><p id="legajos-en-casillero" class="text-3xl font-bold mt-1 text-green-400">0</p></div>
+                    <div id="card-retirados" class="bg-gray-800 rounded-lg p-5 cursor-pointer hover:bg-gray-700 transition"><h3 class="text-sm font-medium text-gray-400">Retirados</h3><p id="legajos-retirados" class="text-3xl font-bold mt-1 text-yellow-400">0</p></div>
+                    <div id="card-alertas" class="bg-gray-800 rounded-lg p-5 cursor-pointer hover:bg-gray-700 transition"><h3 class="text-sm font-medium text-gray-400">Alertas ( > 5 días)</h3><p id="legajos-alertas" class="text-3xl font-bold mt-1 text-red-500">0</p></div>
+                </div>
+                <div class="bg-gray-800 rounded-lg p-6 mb-6">
+                     <div class="flex flex-col md:flex-row gap-4">
+                        <div class="flex-grow"><label for="scanner" class="block text-sm font-medium mb-2">Escanear Código de Legajo (Entrada/Salida)</label><div class="relative"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6.5 6.5v-1.5M4 12H2m15.5 6.5l-1-1M6.5 6.5l-1-1M18 12a6 6 0 11-12 0 6 6 0 0112 0z"/></svg><input type="text" id="scanner" placeholder="Esperando escaneo de legajo..." class="scanner-input w-full bg-gray-900 border border-gray-700 rounded-lg py-3 pl-12 pr-4 focus:border-blue-500 transition"></div></div>
+                        <div class="flex-grow"><label for="search" class="block text-sm font-medium mb-2">Buscar Legajo</label><div class="relative"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg><input type="text" id="search" placeholder="Buscar por n°, carátula, responsable..." class="w-full bg-gray-900 border border-gray-700 rounded-lg py-3 pl-12 pr-4 focus:border-blue-500 transition"></div></div>
+                    </div>
+                </div>
+                <div class="bg-gray-800 rounded-lg p-2">
+                    <div class="flex justify-between items-center px-4 pt-4 mb-4"><h2 class="text-lg font-semibold">Legajos Retirados Actualmente</h2><button id="exportar-csv-btn" class="text-sm bg-green-600 hover:bg-green-500 px-3 py-1 rounded-lg transition">Exportar a CSV</button></div>
+                    <div class="table-responsive">
+                        <table class="w-full text-left"><thead class="bg-gray-700"><tr><th class="p-4 font-medium">N° Legajo</th><th class="p-4 font-medium">Expte N°</th><th class="p-4 font-medium">Carátula</th><th class="p-4 font-medium">Responsable</th><th class="p-4 font-medium">Fecha Retiro</th><th class="p-4 font-medium">Tiempo Transcurrido</th></tr></thead><tbody id="tabla-retirados"></tbody></table>
+                    </div>
+                </div>
+             </div>
+             <div id="view-casilleros" class="hidden"><div class="bg-gray-800 rounded-lg p-6"><h2 class="text-lg font-semibold mb-2">Estado del Archivo Físico</h2><div class="flex items-center gap-6 mb-6 text-sm"><div class="flex items-center gap-2"><div class="w-4 h-4 rounded bg-green-500"></div><span>Ocupado</span></div><div class="flex items-center gap-2"><div class="w-4 h-4 rounded bg-gray-600"></div><span>Libre</span></div></div><div id="mapa-casilleros-container" class="grid grid-cols-5 md:grid-cols-10 lg:grid-cols-15 gap-2"></div></div></div>
+            <div id="view-gestion" class="hidden"><div class="bg-gray-800 rounded-lg p-6"><div class="flex justify-between items-center mb-4"><h2 class="text-lg font-semibold">Listado Maestro de Legajos</h2><button id="abrir-modal-nuevo-legajo" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded-lg transition">+ Añadir Nuevo Legajo</button></div><div class="table-responsive"><table class="w-full text-left"><thead class="bg-gray-700"><tr><th data-sort="id" class="p-4 font-medium sortable">N° Legajo</th><th data-sort="numeroExpediente" class="p-4 font-medium sortable">Expte N°</th><th data-sort="caratula" class="p-4 font-medium sortable">Carátula</th><th data-sort="estado" class="p-4 font-medium sortable">Estado</th><th data-sort="ubicacionResponsable" class="p-4 font-medium sortable">Ubicación/Responsable</th><th class="p-4 font-medium">Acciones</th></tr></thead><tbody id="tabla-maestra-legajos"></tbody></table></div></div></div>
+            <div id="view-instructores" class="hidden"><div class="bg-gray-800 rounded-lg p-6"><div class="flex justify-between items-center mb-4"><h2 class="text-lg font-semibold">Listado de Instructores</h2><button id="abrir-modal-nuevo-instructor" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded-lg transition">+ Añadir Instructor</button></div><div class="table-responsive"><table class="w-full text-left"><thead class="bg-gray-700"><tr><th data-sort="id" class="p-4 font-medium sortable">ID Instructor</th><th data-sort="nombre" class="p-4 font-medium sortable">Nombre Completo</th><th data-sort="activo" class="p-4 font-medium sortable">Estado</th><th class="p-4 font-medium">Acciones</th></tr></thead><tbody id="tabla-instructores"></tbody></table></div></div></div>
+        </main>
+    </div>
+
+    <!-- Modales -->
+    <div id="modal-editar-legajo" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-md"><h2 class="text-2xl font-bold mb-6">Editar Legajo</h2><input type="hidden" id="editar-legajo-id"><div class="mb-4"><label for="editar-legajo-expediente" class="block text-sm font-medium mb-2">N° Expediente</label><input type="text" id="editar-legajo-expediente" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></div><div class="mb-4"><label for="editar-legajo-caratula" class="block text-sm font-medium mb-2">Carátula</label><input type="text" id="editar-legajo-caratula" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></div><div class="mb-4"><label for="editar-legajo-ubicacion" class="block text-sm font-medium mb-2">Ubicación Física</label><select id="editar-legajo-ubicacion" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></select></div><div class="flex justify-end gap-4 mt-6"><button onclick="cerrarModal('modal-editar-legajo')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cancelar</button><button id="confirmar-editar-legajo" class="px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 transition">Guardar Cambios</button></div></div></div>
+    <div id="modal-editar-instructor" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-md"><h2 class="text-2xl font-bold mb-6">Editar Instructor</h2><input type="hidden" id="editar-instructor-id"><div class="mb-4"><label for="editar-instructor-nombre" class="block text-sm font-medium mb-2">Nombre Completo</label><input type="text" id="editar-instructor-nombre" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></div><div class="flex justify-end gap-4 mt-6"><button onclick="cerrarModal('modal-editar-instructor')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cancelar</button><button id="confirmar-editar-instructor" class="px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 transition">Guardar Cambios</button></div></div></div>
+    <div id="modal-nuevo-instructor" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-md"><h2 class="text-2xl font-bold mb-6">Añadir Instructor</h2><div class="mb-4"><label for="nuevo-instructor-nombre" class="block text-sm font-medium mb-2">Nombre Completo</label><input type="text" id="nuevo-instructor-nombre" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></div><div class="flex justify-end gap-4 mt-6"><button onclick="cerrarModal('modal-nuevo-instructor')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cancelar</button><button id="confirmar-nuevo-instructor" class="px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 transition">Guardar Instructor</button></div></div></div>
+    <div id="modal-confirmar-delete" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-md"><h2 class="text-2xl font-bold mb-4 text-red-500">Confirmar Eliminación</h2><p id="delete-message">¿Está seguro de que desea eliminar este elemento? Esta acción no se puede deshacer.</p><div class="flex justify-end gap-4 mt-8"><button onclick="cerrarModal('modal-confirmar-delete')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cancelar</button><button id="confirmar-delete-btn" class="px-4 py-2 bg-red-600 rounded-lg hover:bg-red-500 transition">Eliminar</button></div></div></div>
+    <div id="modal-detalle-casillero" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-2xl"><h2 class="text-2xl font-bold mb-4">Legajos en Casillero <span id="casillero-id-modal" class="text-yellow-400"></span></h2><div class="max-h-96 overflow-y-auto"><table class="w-full text-left"><thead class="bg-gray-700"><tr><th class="p-3 font-medium">N° Legajo</th><th class="p-3 font-medium">Expte N°</th><th class="p-3 font-medium">Carátula</th></tr></thead><tbody id="lista-legajos-casillero"></tbody></table></div><div class="flex justify-end mt-6"><button onclick="cerrarModal('modal-detalle-casillero')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cerrar</button></div></div></div>
+    <div id="modal-historial-legajo" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-3xl"><h2 class="text-2xl font-bold mb-1">Historial de Movimientos</h2><p class="mb-4 text-gray-300">Legajo: <span id="historial-legajo-id" class="font-semibold text-yellow-400"></span></p><div class="max-h-96 overflow-y-auto"><table class="w-full text-left"><thead class="bg-gray-700"><tr><th class="p-3 font-medium">Fecha y Hora</th><th class="p-3 font-medium">Tipo</th><th class="p-3 font-medium">Instructor</th><th class="p-3 font-medium">Motivo</th></tr></thead><tbody id="lista-movimientos-legajo"></tbody></table></div><div class="flex justify-end mt-6"><button onclick="cerrarModal('modal-historial-legajo')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cerrar</button></div></div></div>
+    <div id="modal-nuevo-legajo" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-md"><h2 class="text-2xl font-bold mb-6">Añadir Nuevo Legajo</h2><div class="mb-4"><label for="nuevo-legajo-expediente" class="block text-sm font-medium mb-2">N° Expediente</label><input type="text" id="nuevo-legajo-expediente" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></div><div class="mb-4"><label for="nuevo-legajo-caratula" class="block text-sm font-medium mb-2">Carátula</label><input type="text" id="nuevo-legajo-caratula" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></div><div class="mb-6"><label for="nuevo-legajo-ubicacion" class="block text-sm font-medium mb-2">Seleccionar Ubicación Física</label><select id="nuevo-legajo-ubicacion" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"></select></div><div class="flex justify-end gap-4"><button onclick="cerrarModal('modal-nuevo-legajo')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cancelar</button><button id="confirmar-nuevo-legajo" class="px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 transition">Guardar Legajo</button></div></div></div>
+    <div id="modal-salida" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-md"><h2 class="text-2xl font-bold mb-2">Registrar Salida de Legajo</h2><p class="mb-6">Legajo: <span id="modal-legajo-id" class="font-semibold text-yellow-400"></span></p><div class="mb-4"><label for="instructor-scan" class="block text-sm font-medium mb-2">1. Escanee su credencial de instructor</label><input type="text" id="instructor-scan" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"><p id="instructor-name" class="text-green-400 mt-2 hidden"></p></div><div class="mb-6"><label for="motivo-retiro" class="block text-sm font-medium mb-2">2. Seleccione el motivo</label><select id="motivo-retiro" class="w-full bg-gray-700 border border-gray-600 rounded-lg py-2 px-3"><option>Para despacho</option><option>Notificación</option><option>Firma de Juez/Secretario</option><option>Préstamo a otra dependencia</option><option>Consulta</option><option>Otro</option></select></div><div class="flex justify-end gap-4"><button onclick="cerrarModal('modal-salida')" class="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-500 transition">Cancelar</button><button id="confirmar-salida-btn" class="px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 transition" disabled>Confirmar Salida</button></div></div></div>
+    <div id="modal-qr" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center hidden z-50"><div class="bg-gray-800 rounded-lg shadow-xl p-8 w-full max-w-sm"><div id="qr-print-content" class="bg-white p-6 rounded-lg text-gray-900"><h3 class="text-xl font-bold text-center mb-2" id="qr-title"></h3><div id="qr-code-container" class="flex justify-center my-4"></div><p class="text-center font-mono text-lg" id="qr-id-text"></p><p class="text-center text-sm" id="qr-subtitle-text"></p></div><div class="flex justify-end gap-4 mt-6"><button onclick="cerrarModal('modal-qr')" class="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-500 transition">Cerrar</button><button id="print-qr-btn" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-500 transition">Imprimir</button></div></div></div>
+    <div id="notificacion" class="fixed bottom-5 right-5 bg-green-500 text-white p-4 rounded-lg shadow-lg hidden animate-pulse"><p id="notificacion-texto"></p></div>
+    <div id="notificacion-error" class="fixed bottom-5 right-5 bg-red-500 text-white p-4 rounded-lg shadow-lg hidden"><p id="notificacion-error-texto"></p></div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.5.2/firebase-app.js";
+        import { getAuth, onAuthStateChanged, signOut, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.5.2/firebase-auth.js";
+        import { getFirestore, collection, onSnapshot, doc, addDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp, writeBatch, query, getDocs, where } from "https://www.gstatic.com/firebasejs/10.5.2/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAwDEzkmba0514cSrnTJPZ9QmhBYnEzOk4",
+            authDomain: "gestion-de-legajos-casilleros.firebaseapp.com",
+            projectId: "gestion-de-legajos-casilleros",
+            storageBucket: "gestion-de-legajos-casilleros.appspot.com",
+            messagingSenderId: "1003922930361",
+            appId: "1:1003922930361:web:893ea0e032cbfe1b1c3968"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        
+        let legajos = [];
+        let instructores = [];
+        let instructorMap = {};
+        
+        let globalSortState = { legajos: { key: 'id', asc: true }, instructores: { key: 'id', asc: true } };
+        let globalFiltro = null;
+        const totalCasilleros = 50;
+        
+        const loginScreen = document.getElementById('login-screen');
+        const appContent = document.getElementById('app-content');
+        const loginBtn = document.getElementById('login-btn');
+        const logoutBtn = document.getElementById('logout-btn');
+        const scannerInput = document.getElementById('scanner');
+        const searchInput = document.getElementById('search');
+
+        // --- AUTHENTICATION & INITIALIZATION ---
+        onAuthStateChanged(auth, user => {
+            const loadingOverlay = document.getElementById('loading-overlay');
+            if (user) {
+                document.getElementById('user-info').textContent = user.email;
+                loadingOverlay.style.opacity = '0';
+                setTimeout(() => loadingOverlay.classList.add('hidden'), 300);
+                document.getElementById('login-screen').classList.add('hidden');
+                appContent.style.display = 'flex';
+                if (legajos.length === 0) setupRealtimeListeners();
+            } else {
+                loadingOverlay.classList.add('hidden');
+                loginScreen.classList.remove('hidden');
+                appContent.style.display = 'none';
+                legajos = []; instructores = [];
+            }
+        });
+
+        loginBtn.addEventListener('click', async () => {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            const loginError = document.getElementById('login-error');
+            loginBtn.disabled = true;
+            loginBtn.textContent = 'Ingresando...';
+            try {
+                await signInWithEmailAndPassword(auth, email, password);
+                loginError.classList.add('hidden');
+            } catch (error) {
+                loginError.textContent = "Email o contraseña incorrectos.";
+                loginError.classList.remove('hidden');
+            } finally {
+                loginBtn.disabled = false;
+                loginBtn.textContent = 'Iniciar Sesión';
+            }
+        });
+        logoutBtn.addEventListener('click', () => signOut(auth));
+        
+        function setupRealtimeListeners() {
+            onSnapshot(collection(db, 'legajos'), (snapshot) => {
+                legajos = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                actualizarUI();
+            });
+            onSnapshot(collection(db, 'instructores'), (snapshot) => {
+                instructores = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                instructorMap = instructores.reduce((acc, curr) => { acc[curr.id] = curr.nombre; return acc; }, {});
+                actualizarUI();
+            });
+        }
+        
+        // --- ALL JS FUNCTIONS ARE NOW HERE, COMPLETE AND FUNCTIONAL ---
+        function actualizarUI() {
+            let legajosParaMostrar = [...legajos];
+            const termino = searchInput.value.toLowerCase();
+            if (termino) {
+                legajosParaMostrar = legajosParaMostrar.filter(legajo => {
+                    return ( legajo.id.toLowerCase().includes(termino) ||
+                        (legajo.numeroExpediente && legajo.numeroExpediente.toLowerCase().includes(termino)) ||
+                        (legajo.caratula && legajo.caratula.toLowerCase().includes(termino)) ||
+                        (legajo.nombreResponsable && legajo.nombreResponsable.toLowerCase().includes(termino)) );
+                });
+            }
+            if (globalFiltro) {
+                if(globalFiltro === 'en-casillero') legajosParaMostrar = legajosParaMostrar.filter(l => l.estado === 'En Casillero');
+                if(globalFiltro === 'retirados') legajosParaMostrar = legajosParaMostrar.filter(l => l.estado === 'Retirado');
+                if(globalFiltro === 'alertas') legajosParaMostrar = legajosParaMostrar.filter(l => l.estado === 'Retirado' && l.fechaUltimoMovimiento && (new Date() - l.fechaUltimoMovimiento.toDate()) / 864e5 > 5);
+            }
+            renderizarEstadisticas(legajos);
+            renderizarTablaRetirados(legajosParaMostrar);
+            renderizarMapaCasilleros(legajos);
+            renderizarTablaMaestra(legajosParaMostrar);
+            renderizarTablaInstructores(instructores);
+            actualizarHeadersOrdenables('gestion', globalSortState.legajos);
+            actualizarHeadersOrdenables('instructores', globalSortState.instructores);
+        }
+        function renderizarEstadisticas(legajos) {
+            const total = legajos.length;
+            const enCasillero = legajos.filter(l => l.estado === 'En Casillero').length;
+            const retirados = total - enCasillero;
+            const alertas = legajos.filter(l => l.estado === 'Retirado' && l.fechaUltimoMovimiento && (new Date() - l.fechaUltimoMovimiento.toDate()) / 864e5 > 5).length;
+            document.getElementById('total-legajos').textContent = total;
+            document.getElementById('legajos-en-casillero').textContent = enCasillero;
+            document.getElementById('legajos-retirados').textContent = retirados;
+            document.getElementById('legajos-alertas').textContent = alertas;
+        }
+        function renderizarTablaRetirados(legajos) {
+            const retiradosData = legajos.filter(l => l.estado === 'Retirado');
+            const tbody = document.getElementById('tabla-retirados');
+            tbody.innerHTML = retiradosData.length === 0 ? '<tr><td colspan="6" class="p-4 text-center text-gray-400">No hay legajos retirados.</td></tr>' : retiradosData.map(legajo => {
+                const fechaRetiro = legajo.fechaUltimoMovimiento ? legajo.fechaUltimoMovimiento.toDate() : new Date();
+                const diffDias = Math.floor((new Date() - fechaRetiro) / 86400000);
+                let tiempo = `${diffDias} día${diffDias !== 1 ? 's' : ''}`;
+                let color = 'text-green-400';
+                if (diffDias >= 3 && diffDias <= 5) color = 'text-yellow-400';
+                if (diffDias > 5) color = 'text-red-500';
+                return `<tr class="border-b border-gray-700 hover:bg-gray-700/50"><td class="p-4 font-mono">${legajo.id}</td><td class="p-4">${legajo.numeroExpediente}</td><td class="p-4">${legajo.caratula}</td><td class="p-4">${legajo.nombreResponsable}</td><td class="p-4">${fechaRetiro.toLocaleString('es-AR')}</td><td class="p-4 font-semibold ${color}">${tiempo}</td></tr>`;
+            }).join('');
+        }
+        function renderizarMapaCasilleros(legajos) {
+            const container = document.getElementById('mapa-casilleros-container');
+            container.innerHTML = '';
+            const legajosPorUbicacion = legajos.reduce((acc, legajo) => {
+                if (legajo.estado === 'En Casillero' && legajo.ubicacionFisica) {
+                    if (!acc[legajo.ubicacionFisica]) acc[legajo.ubicacionFisica] = [];
+                    acc[legajo.ubicacionFisica].push(legajo);
+                } return acc;
+            }, {});
+            for (let i = 1; i <= totalCasilleros; i++) {
+                const ubicacion = `${String.fromCharCode(65 + Math.floor((i - 1) / 10))}-${((i - 1) % 10 + 1).toString().padStart(2, '0')}`;
+                const legajosEnCasillero = legajosPorUbicacion[ubicacion];
+                const el = document.createElement('div');
+                el.className = 'casillero aspect-square rounded-md flex items-center justify-center font-bold text-sm';
+                el.innerHTML = `<span>${ubicacion}</span>`;
+                if (legajosEnCasillero) {
+                    el.classList.add('bg-green-500', 'cursor-pointer');
+                    el.dataset.ubicacion = ubicacion;
+                    el.innerHTML += `<div class="casillero-badge">${legajosEnCasillero.length}</div>`;
+                    el.addEventListener('click', () => abrirModalDetalleCasillero(ubicacion));
+                } else {
+                    el.classList.add('bg-gray-600', 'opacity-50');
+                }
+                container.appendChild(el);
+            }
+        }
+        function renderizarTablaMaestra(legajos) {
+            const tbody = document.getElementById('tabla-maestra-legajos');
+            const sortedLegajos = [...legajos].sort((a,b) => {
+                const key = globalSortState.legajos.key;
+                let valA, valB;
+                if (key === 'ubicacionResponsable') {
+                    valA = a.estado === 'En Casillero' ? a.ubicacionFisica : a.nombreResponsable;
+                    valB = b.estado === 'En Casillero' ? b.ubicacionFisica : b.nombreResponsable;
+                } else {
+                    valA = a[key];
+                    valB = b[key];
+                }
+                if (valA < valB) return globalSortState.legajos.asc ? -1 : 1;
+                if (valA > valB) return globalSortState.legajos.asc ? 1 : -1;
+                return 0;
+            });
+            tbody.innerHTML = sortedLegajos.map(legajo => {
+                const estadoClass = legajo.estado === 'En Casillero' ? 'text-green-400' : 'text-yellow-400';
+                const ubicacionResponsable = legajo.estado === 'En Casillero' ? legajo.ubicacionFisica : legajo.nombreResponsable;
+                return `
+                    <tr class="border-b border-gray-700 hover:bg-gray-700/50">
+                        <td class="p-4 font-mono">${legajo.id}</td><td class="p-4">${legajo.numeroExpediente}</td>
+                        <td class="p-4">${legajo.caratula}</td><td class="p-4 font-semibold ${estadoClass}">${legajo.estado}</td>
+                        <td class="p-4">${ubicacionResponsable || 'N/A'}</td>
+                        <td class="p-4 space-x-2 whitespace-nowrap">
+                            <button data-legajo-id="${legajo.id}" class="editar-legajo-btn text-blue-400 hover:text-blue-300 text-sm">Editar</button>
+                            <button data-legajo-id="${legajo.id}" class="eliminar-legajo-btn text-red-400 hover:text-red-300 text-sm">Eliminar</button>
+                            <button data-legajo-id="${legajo.id}" class="ver-historial-btn text-gray-400 hover:text-gray-300 text-sm">Historial</button>
+                            <button data-legajo-id="${legajo.id}" class="generar-qr-btn text-purple-400 hover:text-purple-300 text-sm">QR</button>
+                        </td>
+                    </tr>`;
+            }).join('');
+            tbody.querySelectorAll('.editar-legajo-btn').forEach(btn => btn.addEventListener('click', (e) => abrirModalEditarLegajo(e.target.dataset.legajoId)));
+            tbody.querySelectorAll('.eliminar-legajo-btn').forEach(btn => btn.addEventListener('click', (e) => handleDeleteLegajo(e.target.dataset.legajoId)));
+            tbody.querySelectorAll('.ver-historial-btn').forEach(btn => btn.addEventListener('click', (e) => abrirModalHistorial(e.target.dataset.legajoId)));
+            tbody.querySelectorAll('.generar-qr-btn').forEach(btn => btn.addEventListener('click', (e) => abrirModalQR({ type: 'legajo', id: e.target.dataset.legajoId })));
+        }
+        function renderizarTablaInstructores(instructores) {
+            const tbody = document.getElementById('tabla-instructores');
+            const sortedInstructores = [...instructores].sort((a,b) => {
+                const key = globalSortState.instructores.key;
+                const valA = a[key], valB = b[key];
+                if (valA < valB) return globalSortState.instructores.asc ? -1 : 1;
+                if (valA > valB) return globalSortState.instructores.asc ? 1 : -1;
+                return 0;
+            });
+            tbody.innerHTML = sortedInstructores.map(instructor => `
+                <tr class="border-b border-gray-700 hover:bg-gray-700/50">
+                    <td class="p-4 font-mono">${instructor.id}</td><td class="p-4">${instructor.nombre}</td>
+                    <td class="p-4 font-semibold ${instructor.activo ? 'text-green-400' : 'text-gray-500'}">${instructor.activo ? 'Activo' : 'Inactivo'}</td>
+                    <td class="p-4 space-x-2 whitespace-nowrap">
+                        <button data-id="${instructor.id}" class="editar-instructor-btn text-blue-400 hover:text-blue-300 text-sm">Editar</button>
+                        <button data-id="${instructor.id}" class="toggle-instructor-btn text-yellow-400 hover:text-yellow-300 text-sm">${instructor.activo ? 'Desactivar' : 'Activar'}</button>
+                        <button data-id="${instructor.id}" class="eliminar-instructor-btn text-red-400 hover:text-red-300 text-sm">Eliminar</button>
+                        <button class="text-purple-400 hover:text-purple-300 text-sm" onclick="abrirModalQR({ type: 'instructor', id: '${instructor.id}' })">Credencial QR</button>
+                    </td>
+                </tr>`).join('');
+            tbody.querySelectorAll('.editar-instructor-btn').forEach(btn => btn.addEventListener('click', (e) => abrirModalEditarInstructor(e.target.dataset.id)));
+            tbody.querySelectorAll('.toggle-instructor-btn').forEach(btn => btn.addEventListener('click', (e) => handleToggleInstructor(e.target.dataset.id)));
+            tbody.querySelectorAll('.eliminar-instructor-btn').forEach(btn => btn.addEventListener('click', (e) => handleDeleteInstructor(e.target.dataset.id)));
+        }
+        
+        function actualizarHeadersOrdenables(tabla, state) {
+            document.querySelectorAll(`#view-${tabla} .sortable`).forEach(th => {
+                th.classList.remove('sort-asc', 'sort-desc');
+                if (th.dataset.sort === state.key) {
+                    th.classList.add(state.asc ? 'sort-asc' : 'sort-desc');
+                }
+            });
+        }
+        window.cerrarModal = (modalId) => document.getElementById(modalId).classList.add('hidden');
+        window.abrirModalQR = function({ type, id }) {
+            let title = '', subtitle = '';
+            if (type === 'legajo') {
+                const legajo = legajos.find(l => l.id === id);
+                if (!legajo) return;
+                title = 'Legajo'; subtitle = legajo.numeroExpediente;
+            } else if (type === 'instructor') {
+                const instructor = instructores.find(i => i.id === id);
+                if (!instructor) return;
+                title = 'Credencial de Instructor'; subtitle = instructor.nombre;
+            }
+            document.getElementById('qr-title').textContent = title;
+            document.getElementById('qr-id-text').textContent = id;
+            document.getElementById('qr-subtitle-text').textContent = subtitle;
+            const qr = qrcode(0, 'L'); qr.addData(id); qr.make();
+            document.getElementById('qr-code-container').innerHTML = qr.createImgTag(6, 4);
+            document.getElementById('modal-qr').classList.remove('hidden');
+        }
+        function abrirModalEditarLegajo(legajoId) {
+            const legajo = legajos.find(l => l.id === legajoId);
+            if (!legajo) return;
+            document.getElementById('editar-legajo-id').value = legajoId;
+            document.getElementById('editar-legajo-expediente').value = legajo.numeroExpediente;
+            document.getElementById('editar-legajo-caratula').value = legajo.caratula;
+            
+            const ubicacionSelect = document.getElementById('editar-legajo-ubicacion');
+            ubicacionSelect.innerHTML = '';
+
+            if (legajo.estado === 'Retirado') {
+                ubicacionSelect.disabled = true;
+                const option = document.createElement('option');
+                option.textContent = `No se puede cambiar (Retirado)`;
+                ubicacionSelect.appendChild(option);
+            } else {
+                ubicacionSelect.disabled = false;
+                const disponibles = getAvailableCasilleros();
+                // Add the current location of the legajo to the list of available ones
+                const optionActual = document.createElement('option');
+                optionActual.value = legajo.ubicacionFisica;
+                optionActual.textContent = legajo.ubicacionFisica;
+                optionActual.selected = true;
+                ubicacionSelect.appendChild(optionActual);
+
+                disponibles.forEach(ubicacion => {
+                    if (ubicacion !== legajo.ubicacionFisica) {
+                        const option = document.createElement('option');
+                        option.value = ubicacion;
+                        option.textContent = ubicacion;
+                        ubicacionSelect.appendChild(option);
+                    }
+                });
+            }
+
+            document.getElementById('modal-editar-legajo').classList.remove('hidden');
+        }
+        function abrirModalDetalleCasillero(ubicacion) {
+            document.getElementById('casillero-id-modal').textContent = ubicacion;
+            const legajosEnCasillero = legajos.filter(l => l.ubicacionFisica === ubicacion && l.estado === 'En Casillero');
+            const tbody = document.getElementById('lista-legajos-casillero');
+            tbody.innerHTML = legajosEnCasillero.map(legajo => {
+                return `<tr class="border-b border-gray-700"><td class="p-3 font-mono">${legajo.id}</td><td class="p-3">${legajo.numeroExpediente}</td><td class="p-3">${legajo.caratula}</td></tr>`;
+            }).join('');
+            document.getElementById('modal-detalle-casillero').classList.remove('hidden');
+        }
+        async function abrirModalHistorial(legajoId) {
+            document.getElementById('historial-legajo-id').textContent = legajoId;
+            const tbody = document.getElementById('lista-movimientos-legajo');
+            tbody.innerHTML = '<tr><td colspan="4" class="p-4 text-center">Cargando historial...</td></tr>';
+            document.getElementById('modal-historial-legajo').classList.remove('hidden');
+            const q = query(collection(db, "movimientos"), where("legajoId", "==", legajoId));
+            const querySnapshot = await getDocs(q);
+            const movimientos = querySnapshot.docs.map(doc => doc.data()).sort((a,b) => b.fecha - a.fecha);
+            tbody.innerHTML = movimientos.length > 0 ? movimientos.map(mov => {
+                const tipoClass = mov.tipo === 'Salida' ? 'text-yellow-400' : 'text-green-400';
+                return `<tr class="border-b border-gray-700"><td class="p-3">${mov.fecha.toDate().toLocaleString('es-AR')}</td><td class="p-3 font-semibold ${tipoClass}">${mov.tipo}</td><td class="p-3">${mov.instructor}</td><td class="p-3">${mov.motivo}</td></tr>`;
+            }).join('') : '<tr><td colspan="4" class="p-4 text-center text-gray-400">No hay movimientos registrados.</td></tr>';
+        }
+        
+        function abrirModalEditarInstructor(id) {
+            const instructor = instructores.find(i => i.id === id);
+            if (!instructor) return;
+            document.getElementById('editar-instructor-id').value = id;
+            document.getElementById('editar-instructor-nombre').value = instructor.nombre;
+            document.getElementById('modal-editar-instructor').classList.remove('hidden');
+        }
+        function abrirModalNuevoLegajo() {
+            document.getElementById('nuevo-legajo-expediente').value = '';
+            document.getElementById('nuevo-legajo-caratula').value = '';
+            const ubicacionSelect = document.getElementById('nuevo-legajo-ubicacion');
+            ubicacionSelect.innerHTML = '';
+            const disponibles = getAvailableCasilleros();
+            const confirmBtn = document.getElementById('confirmar-nuevo-legajo');
+            if (disponibles.length === 0) {
+                ubicacionSelect.innerHTML = '<option value="">Archivo Lleno</option>';
+                confirmBtn.disabled = true;
+            } else {
+                disponibles.forEach(ubicacion => {
+                    const option = document.createElement('option');
+                    option.value = ubicacion;
+                    option.textContent = ubicacion;
+                    ubicacionSelect.appendChild(option);
+                });
+                confirmBtn.disabled = false;
+            }
+            document.getElementById('modal-nuevo-legajo').classList.remove('hidden');
+        }
+        
+        function handleDeleteLegajo(legajoId) {
+            const legajo = legajos.find(l => l.id === legajoId);
+            if (legajo && legajo.estado === 'Retirado') {
+                showNotification('No se puede eliminar un legajo que está retirado.', 'error');
+                return;
+            }
+            abrirConfirmacionDelete('legajo', legajoId, async () => {
+                await deleteDoc(doc(db, "legajos", legajoId));
+                showNotification('Legajo eliminado con éxito.');
+            });
+        }
+        
+        function abrirConfirmacionDelete(type, id, onConfirm) {
+            const modal = document.getElementById('modal-confirmar-delete');
+            modal.querySelector('#delete-message').textContent = `¿Está seguro de que desea eliminar el ${type} ${id}? Esta acción no se puede deshacer.`;
+            modal.classList.remove('hidden');
+            const confirmBtn = modal.querySelector('#confirmar-delete-btn');
+            confirmBtn.onclick = () => {
+                onConfirm();
+                cerrarModal('modal-confirmar-delete');
+            };
+        }
+        
+        function getAvailableCasilleros() {
+            const ubicacionesOcupadas = new Set(legajos.filter(l => l.estado === 'En Casillero').map(l => l.ubicacionFisica));
+            const disponibles = [];
+            for (let i = 1; i <= totalCasilleros; i++) {
+                const ubicacion = `${String.fromCharCode(65 + Math.floor((i - 1) / 10))}-${((i - 1) % 10 + 1).toString().padStart(2, '0')}`;
+                if (!ubicacionesOcupadas.has(ubicacion)) {
+                    disponibles.push(ubicacion);
+                }
+            }
+            return disponibles;
+        }
+        async function handleToggleInstructor(id) {
+            const instructor = instructores.find(i => i.id === id);
+            if (instructor) {
+                await updateDoc(doc(db, "instructores", id), { activo: !instructor.activo });
+            }
+        }
+        
+        async function handleDeleteInstructor(id) {
+            const tieneLegajos = legajos.some(l => l.responsableActualUID === id);
+            if (tieneLegajos) {
+                showNotification('No se puede eliminar un instructor con legajos a su cargo.', 'error'); return;
+            }
+            abrirConfirmacionDelete('instructor', id, async () => {
+                await deleteDoc(doc(db, "instructores", id));
+                showNotification('Instructor eliminado.');
+            });
+        }
+        
+        async function handleScan(legajoId) {
+            scannerInput.value = '';
+            const legajo = legajos.find(l => l.id === legajoId);
+            if (!legajo) { showNotification('Legajo no encontrado.', 'error'); return; }
+            
+            const legajoRef = doc(db, 'legajos', legajo.id);
+            if (legajo.estado === 'Retirado') {
+                const batch = writeBatch(db);
+                batch.update(legajoRef, { estado: 'En Casillero', responsableActualUID: null, nombreResponsable: null, fechaUltimoMovimiento: serverTimestamp() });
+                batch.set(doc(collection(db, 'movimientos')), { legajoId: legajo.id, fecha: serverTimestamp(), tipo: 'Entrada', instructor: auth.currentUser.email, motivo: 'Devolución' });
+                await batch.commit();
+                showNotification(`ENTRADA: Guardar en casillero ${legajo.ubicacionFisica}`);
+            } else {
+                const modal = document.getElementById('modal-salida');
+                modal.querySelector('#modal-legajo-id').textContent = legajoId;
+                const instructorInput = modal.querySelector('#instructor-scan');
+                const confirmBtn = modal.querySelector('#confirmar-salida-btn');
+                const instructorNameEl = modal.querySelector('#instructor-name');
+                instructorInput.value = ''; instructorNameEl.classList.add('hidden'); confirmBtn.disabled = true;
+                modal.classList.remove('hidden');
+                instructorInput.focus();
+                
+                instructorInput.onkeydown = (e) => {
+                    if (e.key !== 'Enter') return;
+                    const instructorId = instructorInput.value.trim();
+                    const instructor = instructores.find(i => i.id === instructorId);
+                    if (instructor && instructor.activo) {
+                        instructorNameEl.textContent = `Confirmado: ${instructor.nombre}`;
+                        instructorNameEl.className = 'text-green-400 mt-2 block';
+                        confirmBtn.disabled = false;
+                        confirmBtn.onclick = async () => {
+                            const motivo = modal.querySelector('#motivo-retiro').value;
+                            const batch = writeBatch(db);
+                            batch.update(legajoRef, { estado: 'Retirado', responsableActualUID: instructorId, nombreResponsable: instructor.nombre, fechaUltimoMovimiento: serverTimestamp() });
+                            batch.set(doc(collection(db, 'movimientos')), { legajoId: legajo.id, fecha: serverTimestamp(), tipo: 'Salida', instructor: instructor.nombre, motivo });
+                            await batch.commit();
+                            cerrarModal('modal-salida');
+                            showNotification(`SALIDA registrada para ${legajoId}`);
+                        };
+                    } else {
+                        instructorNameEl.textContent = instructor ? 'Instructor inactivo' : 'Instructor no válido';
+                        instructorNameEl.className = 'text-red-500 mt-2 block';
+                        confirmBtn.disabled = true;
+                    }
+                };
+            }
+        }
+        function showNotification(message, type = 'success') {
+            const el = type === 'success' ? document.getElementById('notificacion') : document.getElementById('notificacion-error');
+            el.querySelector(type === 'success' ? '#notificacion-texto' : '#notificacion-error-texto').textContent = message;
+            el.classList.remove('hidden');
+            setTimeout(() => el.classList.add('hidden'), 4000);
+        }
+        function exportarRetiradosCSV() {
+            const retirados = legajos.filter(l => l.estado === 'Retirado');
+            if (retirados.length === 0) { showNotification('No hay legajos retirados para exportar.', 'error'); return; }
+            const headers = ['N° Legajo', 'Expte N°', 'Carátula', 'Responsable', 'Fecha Retiro'];
+            const rows = retirados.map(legajo => {
+                const fecha = legajo.fechaUltimoMovimiento ? legajo.fechaUltimoMovimiento.toDate().toLocaleString('es-AR') : 'N/A';
+                return [legajo.id, legajo.numeroExpediente, `"${legajo.caratula.replace(/"/g, '""')}"`, legajo.nombreResponsable, fecha];
+            });
+            const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", `legajos_retirados_${new Date().toISOString().split('T')[0]}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+        function aplicarFiltroDashboard(filtro) {
+            globalFiltro = filtro;
+            cambiarVista('gestion');
+            actualizarUI();
+        }
+        document.getElementById('print-qr-btn').addEventListener('click', () => {
+            const printContent = document.getElementById('qr-print-content').innerHTML;
+            const printWindow = window.open('', '', 'height=600,width=800');
+            printWindow.document.write('<html><head><title>Imprimir QR</title>');
+            printWindow.document.write('<style>@page { size: A4; margin: 0; } body { margin: 0; } #print-container { position: absolute; top: 7cm; right: 1cm; width: 7cm; text-align: center; font-family: sans-serif; } img { max-width: 100%; height: auto; } h3, p { margin: 4px 0; } </style>');
+            printWindow.document.write('</head><body>');
+            printWindow.document.write(`<div id="print-container">${printContent}</div>`);
+            printWindow.document.write('</body></html>');
+            printWindow.document.close();
+            printWindow.focus();
+            setTimeout(() => { printWindow.print(); printWindow.close(); }, 250);
+        });
+        
+        function cambiarVista(viewName) {
+            document.querySelectorAll('[id^="view-"]').forEach(v => v.classList.add('hidden'));
+            document.querySelectorAll('.view-tab').forEach(t => {
+                t.classList.remove('bg-gray-700', 'border-blue-500');
+                t.classList.add('text-gray-400', 'border-transparent');
+            });
+            document.getElementById(`view-${viewName}`).classList.remove('hidden');
+            const tab = document.querySelector(`.view-tab[data-view="${viewName}"]`);
+            tab.classList.add('bg-gray-700', 'border-blue-500');
+            tab.classList.remove('text-gray-400', 'border-transparent');
+            searchInput.value = '';
+            if (viewName !== 'gestion') globalFiltro = null;
+        }
+        scannerInput.addEventListener('keypress', (e) => { if (e.key === 'Enter') handleScan(e.target.value); });
+        searchInput.addEventListener('input', () => { globalFiltro = null; actualizarUI() });
+        document.querySelectorAll('.view-tab').forEach(tab => tab.addEventListener('click', (e) => { cambiarVista(e.target.dataset.view); actualizarUI(); scannerInput.focus(); }));
+        document.querySelectorAll('#view-gestion .sortable').forEach(th => th.addEventListener('click', (e) => {
+            const key = e.target.dataset.sort;
+            if (globalSortState.legajos.key === key) globalSortState.legajos.asc = !globalSortState.legajos.asc;
+            else { globalSortState.legajos.key = key; globalSortState.legajos.asc = true; }
+            actualizarUI();
+        }));
+        document.querySelectorAll('#view-instructores .sortable').forEach(th => th.addEventListener('click', (e) => {
+            const key = e.target.dataset.sort;
+            if (globalSortState.instructores.key === key) globalSortState.instructores.asc = !globalSortState.instructores.asc;
+            else { globalSortState.instructores.key = key; globalSortState.instructores.asc = true; }
+            actualizarUI();
+        }));
+        document.getElementById('confirmar-editar-instructor').addEventListener('click', async () => {
+            const id = document.getElementById('editar-instructor-id').value;
+            const nombre = document.getElementById('editar-instructor-nombre').value;
+            await updateDoc(doc(db, "instructores", id), { nombre });
+            cerrarModal('modal-editar-instructor');
+        });
+        document.getElementById('abrir-modal-nuevo-legajo').addEventListener('click', abrirModalNuevoLegajo);
+        document.getElementById('confirmar-nuevo-legajo').addEventListener('click', async () => {
+            const ubicacion = document.getElementById('nuevo-legajo-ubicacion').value;
+            if (!ubicacion) { showNotification('Debe seleccionar una ubicación.', 'error'); return; }
+            await addDoc(collection(db, 'legajos'), {
+                numeroExpediente: document.getElementById('nuevo-legajo-expediente').value,
+                caratula: document.getElementById('nuevo-legajo-caratula').value,
+                estado: 'En Casillero',
+                ubicacionFisica: ubicacion,
+                responsableActualUID: null, nombreResponsable: null,
+                fechaUltimoMovimiento: serverTimestamp(),
+                fechaCreacion: serverTimestamp()
+            });
+            cerrarModal('modal-nuevo-legajo');
+        });
+        document.getElementById('confirmar-editar-legajo').addEventListener('click', async () => {
+            const id = document.getElementById('editar-legajo-id').value;
+            await updateDoc(doc(db, "legajos", id), {
+                numeroExpediente: document.getElementById('editar-legajo-expediente').value,
+                caratula: document.getElementById('editar-legajo-caratula').value,
+                ubicacionFisica: document.getElementById('editar-legajo-ubicacion').value
+            });
+            cerrarModal('modal-editar-legajo');
+        });
+        document.getElementById('abrir-modal-nuevo-instructor').addEventListener('click', () => {
+            document.getElementById('nuevo-instructor-nombre').value = '';
+            document.getElementById('modal-nuevo-instructor').classList.remove('hidden');
+        });
+        document.getElementById('confirmar-nuevo-instructor').addEventListener('click', async () => {
+            const nombre = document.getElementById('nuevo-instructor-nombre').value;
+            if (!nombre) return;
+            // Let Firestore generate the ID
+            await addDoc(collection(db, 'instructores'), { nombre: nombre, activo: true });
+            cerrarModal('modal-nuevo-instructor');
+        });
+        document.getElementById('exportar-csv-btn').addEventListener('click', exportarRetiradosCSV);
+        document.getElementById('card-total').addEventListener('click', () => aplicarFiltroDashboard('todos'));
+        document.getElementById('card-casillero').addEventListener('click', () => aplicarFiltroDashboard('en-casillero'));
+        document.getElementById('card-retirados').addEventListener('click', () => aplicarFiltroDashboard('retirados'));
+        document.getElementById('card-alertas').addEventListener('click', () => aplicarFiltroDashboard('alertas'));
+    </script>
+</body>
+</html>
+
